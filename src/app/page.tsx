@@ -1,65 +1,362 @@
-import Image from "next/image";
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { api } from "@/lib/api"
+import { tokenStorage } from "@/lib/token"
 
 export default function Home() {
+  const [token, setToken] = useState("")
+  const [status, setStatus] = useState("")
+  const [connected, setConnected] = useState(false)
+
+  const [phone, setPhone] = useState("")
+  const [clients, setClients] = useState<any[]>([])
+  const [selectedClient, setSelectedClient] = useState<any>(null)
+
+  const [organizations, setOrganizations] = useState<any[]>([])
+  const [warehouses, setWarehouses] = useState<any[]>([])
+  const [payboxes, setPayboxes] = useState<any[]>([])
+  const [priceTypes, setPriceTypes] = useState<any[]>([])
+
+  const [organizationId, setOrganizationId] = useState("")
+  const [warehouseId, setWarehouseId] = useState("")
+  const [payboxId, setPayboxId] = useState("")
+  const [priceTypeId, setPriceTypeId] = useState("")
+
+  const [productSearch, setProductSearch] = useState("")
+  const [productList, setProductList] = useState<any[]>([])
+  const [cart, setCart] = useState<any[]>([])
+
+  const clientRef = useRef<HTMLDivElement>(null)
+  const productRef = useRef<HTMLDivElement>(null)
+
+  const total = cart.reduce((s, i) => s + Number(i.price) * Number(i.qty), 0)
+
+  const connect = async () => {
+    try {
+      tokenStorage.set(token)
+
+      const res = await api.get("/organizations/", {
+        params: { token, limit: 100, offset: 0 },
+      })
+
+      setOrganizations(res.data.result || [])
+      setConnected(true)
+      setStatus("Токен валиден")
+    } catch {
+      setStatus("Неверный токен")
+      tokenStorage.remove()
+      setConnected(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!connected) return
+
+    const load = async () => {
+      const token = tokenStorage.get()
+
+      const [o, w, p, t] = await Promise.all([
+        api.get("/organizations/", { params: { token } }),
+        api.get("/warehouses/", { params: { token } }),
+        api.get("/payboxes/", { params: { token } }),
+        api.get("/price_types/", { params: { token } }),
+      ])
+
+      setOrganizations(o.data.result || [])
+      setWarehouses(w.data.result || [])
+      setPayboxes(p.data.result || [])
+      setPriceTypes(t.data.result || [])
+    }
+
+    load()
+  }, [connected])
+
+  useEffect(() => {
+    if (!connected) return
+    if (phone.length < 3) {
+      setClients([])
+      return
+    }
+
+    const t = setTimeout(() => searchClients(), 300)
+    return () => clearTimeout(t)
+  }, [phone])
+
+  const searchClients = async () => {
+    const token = tokenStorage.get()
+
+    const res = await api.get("/contragents/", {
+      params: { token, phone, limit: 10 },
+    })
+
+    setClients(res.data.result || [])
+  }
+
+  useEffect(() => {
+    if (!connected) return
+    if (productSearch.length < 2) {
+      setProductList([])
+      return
+    }
+
+    const t = setTimeout(() => searchProducts(), 300)
+    return () => clearTimeout(t)
+  }, [productSearch])
+
+  const searchProducts = async () => {
+    const token = tokenStorage.get()
+
+    const res = await api.get("/nomenclature/", {
+      params: { token, search: productSearch, limit: 10 },
+    })
+
+    setProductList(res.data.result || [])
+  }
+
+  const addToCart = (p: any) => {
+    const exists = cart.find((c) => c.id === p.id)
+
+    if (exists) {
+      setCart(
+        cart.map((c) =>
+          c.id === p.id ? { ...c, qty: c.qty + 1 } : c
+        )
+      )
+    } else {
+      setCart([
+        ...cart,
+        {
+          id: p.id,
+          name: p.name || p.full_name,
+          price: Number(p.price || 100),
+          qty: 1,
+          discount: 0,
+        },
+      ])
+    }
+
+    setProductList([])
+    setProductSearch("")
+  }
+
+  const submitSale = async (type: "create" | "create_and_post") => {
+    const token = tokenStorage.get()
+
+    const payload = [
+      {
+        priority: 0,
+        dated: Math.floor(Date.now() / 1000),
+        operation: "Заказ",
+        tax_included: true,
+        tax_active: true,
+
+        goods: cart.map((i) => ({
+          price_type: Number(priceTypeId || 0),
+          price: Number(i.price),
+          quantity: Number(i.qty),
+          unit: 116,
+          unit_name: "шт",
+          tax: 0,
+          discount: Number(i.discount || 0),
+          sum_discounted:
+            Number(i.price) * Number(i.qty) - Number(i.discount || 0),
+          status: "",
+          nomenclature: String(i.id),
+          nomenclature_name: i.name,
+        })),
+
+        settings: {},
+
+        loyality_card_id: selectedClient?.loyalty_card_id || null,
+
+        warehouse: Number(warehouseId),
+        contragent: Number(selectedClient?.id),
+        paybox: Number(payboxId),
+        organization: Number(organizationId),
+
+        status: false,
+        paid_rubles: Number(total),
+        paid_lt: 0,
+      },
+    ]
+
+    await api.post("/docs_sales/", payload, {
+      params: {
+        token,
+        generate_out: type === "create_and_post",
+      },
+    })
+  }
+
+  useEffect(() => {
+    const handleClick = (e: any) => {
+      if (!clientRef.current?.contains(e.target)) {
+        setClients([])
+      }
+      if (!productRef.current?.contains(e.target)) {
+        setProductList([])
+      }
+    }
+
+    document.addEventListener("mousedown", handleClick)
+    return () => document.removeEventListener("mousedown", handleClick)
+  }, [])
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="mx-auto max-w-md min-h-screen p-4 space-y-4">
+
+      <h1 className="text-xl font-bold">Оформление заказа</h1>
+
+      <div className="border p-3 rounded space-y-2">
+        <input
+          className="w-full border p-2 rounded"
+          placeholder="Токен кассы"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
-  );
+
+        <button
+          className="w-full bg-black text-white p-2 rounded"
+          onClick={connect}
+        >
+          Подключиться
+        </button>
+
+        {status && <div className="text-sm">{status}</div>}
+      </div>
+
+      <div className="border p-3 rounded space-y-2" ref={clientRef}>
+        <input
+          className="w-full border p-2 rounded"
+          placeholder="Телефон клиента"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+
+        {clients.length > 0 && (
+          <div className="border rounded bg-white">
+            {clients.map((c) => (
+              <div
+                key={c.id}
+                className="p-2 hover:bg-gray-100 cursor-pointer"
+                onClick={() => {
+                  setSelectedClient(c)
+                  setPhone(c.phone || "")
+                  setClients([])
+                }}
+              >
+                <div>{c.name || c.full_name}</div>
+                <div className="text-sm">{c.phone}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="border p-3 rounded space-y-2">
+        <select
+          className="w-full border p-2 rounded"
+          value={organizationId}
+          onChange={(e) => setOrganizationId(e.target.value)}
+        >
+          <option value="">Организация</option>
+          {organizations.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.full_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="w-full border p-2 rounded"
+          value={warehouseId}
+          onChange={(e) => setWarehouseId(e.target.value)}
+        >
+          <option value="">Склад</option>
+          {warehouses.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name || w.full_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="w-full border p-2 rounded"
+          value={payboxId}
+          onChange={(e) => setPayboxId(e.target.value)}
+        >
+          <option value="">Счёт</option>
+          {payboxes.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name || p.full_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="w-full border p-2 rounded"
+          value={priceTypeId}
+          onChange={(e) => setPriceTypeId(e.target.value)}
+        >
+          <option value="">Тип цены</option>
+          {priceTypes.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name || p.full_name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="border p-3 rounded space-y-2" ref={productRef}>
+        <input
+          className="w-full border p-2 rounded"
+          placeholder="Поиск товаров"
+          value={productSearch}
+          onChange={(e) => setProductSearch(e.target.value)}
+        />
+
+        {productList.length > 0 && (
+          <div className="border rounded bg-white">
+            {productList.map((p) => (
+              <div
+                key={p.id}
+                className="p-2 hover:bg-gray-100 cursor-pointer"
+                onClick={() => addToCart(p)}
+              >
+                <div>{p.name || p.full_name}</div>
+                <div>{p.price} ₽</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="border p-3 rounded">
+        <h3 className="font-bold">Корзина</h3>
+
+        {cart.map((c, i) => (
+          <div key={i}>
+            {c.name} × {c.qty} = {c.price * c.qty} ₽
+          </div>
+        ))}
+
+        <div className="font-bold mt-2">Итого: {total} ₽</div>
+      </div>
+
+      <button
+        className="w-full bg-black text-white p-2 rounded"
+        onClick={() => submitSale("create")}
+      >
+        Создать продажу
+      </button>
+
+      <button
+        className="w-full border p-2 rounded"
+        onClick={() => submitSale("create_and_post")}
+      >
+        Создать и провести
+      </button>
+    </main>
+  )
 }
